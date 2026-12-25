@@ -1,0 +1,28 @@
+# Requires cert-manager installed in the cluster:
+#   kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml
+#
+# For production with a real public domain, replace `selfsigned-cluster-issuer`
+# with an ACME Let's Encrypt ClusterIssuer (see README.md).
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-cluster-issuer
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wisecow-tls
+  namespace: wisecow
+spec:
+  secretName: wisecow-tls
+  duration: 2160h # 90 days
+  renewBefore: 360h # 15 days
+  commonName: wisecow.local
+  dnsNames:
+    - wisecow.local
+  issuerRef:
+    name: selfsigned-cluster-issuer
+    kind: ClusterIssuer
+    group: cert-manager.io

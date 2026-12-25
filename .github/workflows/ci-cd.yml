@@ -1,0 +1,162 @@
+name: Wisecow CI/CD
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wisecow-cicd-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  validate:
+    name: Lint & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Lint Dockerfile with Hadolint
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          # DL3008: unpinned apt package versions (distro security patches preferred)
+          ignore: DL3008
+
+      - name: Validate shell scripts
+        run: |
+          bash -n wisecow.sh
+          bash -n scripts/system_health_monitor.sh
+          shellcheck scripts/system_health_monitor.sh
+
+      - name: Validate Python script
+        run: |
+          python3 -m py_compile scripts/app_health_checker.py
+          python3 scripts/app_health_checker.py --help >/dev/null
+
+      - name: Validate Kubernetes YAML syntax
+        run: |
+          python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 -c "
+          import glob, sys, yaml
+          for path in sorted(glob.glob('k8s/*.yaml')):
+              with open(path) as f:
+                  docs = list(yaml.safe_load_all(f))
+              assert docs and all(isinstance(d, dict) for d in docs), f'Invalid YAML docs in {path}'
+              print(f'OK: {path} ({len(docs)} document(s))')
+          "
+
+  build-and-push:
+    name: Build & Push Docker Image
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_name: ${{ steps.image.outputs.name }}
+      image_tag: ${{ steps.image.outputs.tag }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Compute lowercase OCI image reference
+        id: image
+        run: |
+          REPO_LOWER="$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_NAME="${REGISTRY}/${REPO_LOWER}"
+          IMAGE_TAG="sha-${GITHUB_SHA::7}"
+          echo "name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${IMAGE_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=raw,value=${{ steps.image.outputs.tag }}
+            type=ref,event=branch
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to Kubernetes
+    needs: build-and-push
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    environment: production
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Check Kubernetes credentials
+        id: kube-check
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+        run: |
+          if [ -z "${KUBECONFIG_B64}" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Skipping CD deploy step because KUBECONFIG_B64 secret is not configured."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up kubectl
+        if: steps.kube-check.outputs.configured == 'true'
+        uses: azure/setup-kubectl@v4
+        with:
+          version: latest
+
+      - name: Deploy manifests and roll out new image
+        if: steps.kube-check.outputs.configured == 'true'
+        env:
+          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
+          IMAGE_NAME: ${{ needs.build-and-push.outputs.image_name }}
+          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+        run: |
+          KUBECONFIG_FILE="$(mktemp)"
+          trap 'rm -f "${KUBECONFIG_FILE}"' EXIT
+          echo "${KUBECONFIG_B64}" | base64 --decode > "${KUBECONFIG_FILE}"
+          chmod 600 "${KUBECONFIG_FILE}"
+          export KUBECONFIG="${KUBECONFIG_FILE}"
+
+          sed -i "s|image: ghcr.io/shubhsalunke/wisecow:latest|image: ${IMAGE_NAME}:${IMAGE_TAG}|" k8s/deployment.yaml
+
+          kubectl apply -k k8s/
+          kubectl rollout status deployment/wisecow -n wisecow --timeout=120s
+          kubectl get pods,svc,ingress -n wisecow

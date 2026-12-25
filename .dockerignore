@@ -1,0 +1,11 @@
+.git
+.github
+.gitignore
+k8s
+scripts
+README.md
+LICENSE
+*.log
+*.tmp
+*.md
+response
