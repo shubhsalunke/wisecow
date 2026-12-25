@@ -1,0 +1,55 @@
+# Problem Statement 2 - Objective 1: system_health_monitor.sh
+# Recorded on EC2 Linux (Ubuntu 26.04.1 LTS) - private host/IP redacted
+
+## Test 1: Healthy mode (default thresholds: 80% CPU/Mem/Disk, 500 processes)
+[2026-12-25T15:36:11Z] [INFO] System health check started on host=<ec2-host>
+[2026-12-25T15:36:11Z] [OK] CPU usage: 6.0% (threshold: <= 80%)
+[2026-12-25T15:36:11Z] [OK] Memory usage: 36.7% (threshold: <= 80%)
+[2026-12-25T15:36:11Z] [OK] Disk usage on '/': 46% (threshold: <= 80%)
+[2026-12-25T15:36:11Z] [OK] Running processes: 267 (threshold: <= 500)
+[2026-12-25T15:36:11Z] [OK] Health check completed: all metrics are healthy
+EXIT_CODE=0
+--- Log file contents (health_ok.log) ---
+[2026-12-25T15:36:11Z] [INFO] System health check started on host=<ec2-host>
+[2026-12-25T15:36:11Z] [OK] CPU usage: 6.0% (threshold: <= 80%)
+[2026-12-25T15:36:11Z] [OK] Memory usage: 36.7% (threshold: <= 80%)
+[2026-12-25T15:36:11Z] [OK] Disk usage on '/': 46% (threshold: <= 80%)
+[2026-12-25T15:36:11Z] [OK] Running processes: 267 (threshold: <= 500)
+[2026-12-25T15:36:11Z] [OK] Health check completed: all metrics are healthy
+
+## Test 2: Alert mode (all 4 thresholds exceeded: CPU>0, Mem>0, Disk>1, Proc>1)
+[2026-12-25T15:36:12Z] [INFO] System health check started on host=<ec2-host>
+[2026-12-25T15:36:12Z] [ALERT] CPU usage is 8.2% (threshold: > 0%)
+[2026-12-25T15:36:12Z] [ALERT] Memory usage is 36.7% (threshold: > 0%)
+[2026-12-25T15:36:12Z] [ALERT] Disk usage on '/' is 46% (threshold: > 1%)
+[2026-12-25T15:36:12Z] [ALERT] Running processes: 267 (threshold: > 1)
+[2026-12-25T15:36:12Z] [INFO] Top 5 processes by CPU/MEM:
+[2026-12-25T15:36:12Z] [INFO]       PID COMMAND         %CPU %MEM
+[2026-12-25T15:36:12Z] [INFO]    142844 node             5.8  3.2
+[2026-12-25T15:36:12Z] [INFO]    107831 k3s-server       5.1 10.9
+[2026-12-25T15:36:12Z] [INFO]    142893 agy              2.4  4.7
+[2026-12-25T15:36:12Z] [INFO]    107236 node             2.1  3.7
+[2026-12-25T15:36:12Z] [INFO]    107871 containerd       0.8  2.4
+[2026-12-25T15:36:12Z] [ALERT] Health check completed with 4 alert(s)
+EXIT_CODE=1
+--- Log file alert summary ---
+[2026-12-25T15:36:12Z] [ALERT] CPU usage is 8.2% (threshold: > 0%)
+[2026-12-25T15:36:12Z] [ALERT] Memory usage is 36.7% (threshold: > 0%)
+[2026-12-25T15:36:12Z] [ALERT] Disk usage on '/' is 46% (threshold: > 1%)
+[2026-12-25T15:36:12Z] [ALERT] Running processes: 267 (threshold: > 1)
+[2026-12-25T15:36:12Z] [ALERT] Health check completed with 4 alert(s)
+
+## Test 3: Custom --disk-path / and console-only mode (--log-file -)
+[2026-12-25T15:36:13Z] [INFO] System health check started on host=<ec2-host>
+[2026-12-25T15:36:13Z] [OK] CPU usage: 7.1% (threshold: <= 80%)
+[2026-12-25T15:36:13Z] [OK] Memory usage: 36.7% (threshold: <= 80%)
+[2026-12-25T15:36:13Z] [OK] Disk usage on '/': 46% (threshold: <= 80%)
+[2026-12-25T15:36:13Z] [OK] Running processes: 267 (threshold: <= 500)
+[2026-12-25T15:36:13Z] [OK] Health check completed: all metrics are healthy
+EXIT_CODE=0
+
+## Test 4: Invalid arguments
+Error: --cpu-threshold must be an integer between 0 and 100 (got '150')
+EXIT_CODE=2 (expected 2 for --cpu-threshold 150)
+Error: Unknown option '--unknown-flag'
+EXIT_CODE=2 (expected 2 for --unknown-flag)

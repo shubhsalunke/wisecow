@@ -1,0 +1,44 @@
+# Problem Statement 2 - Objective 4: app_health_checker.py
+# Recorded on EC2 Linux against live K3s Wisecow + controlled local test server
+
+## Test 1: Healthy live Wisecow service (via kubectl port-forward)
+[2026-12-25T15:36:16Z] [UP  ] http://127.0.0.1:14499/ code=200 latency=100.7ms attempts=1 reason=OK
+EXIT_CODE=0
+
+## Test 2: Live Traefik HTTPS using public tls.crt (strict trust, no -k)
+curl_strict_cacert_http=200 ssl_verify_result=0
+CURL_EXIT_CODE=0
+curl: (60) SSL certificate OpenSSL verify result: self-signed certificate (18)
+CURL_UNTRUSTED_EXIT_CODE=60 (expected 60 for untrusted self-signed cert)
+
+## Test 3: HTTP status codes, redirects, timeouts, retries, unavailable port, JSON, and uptime
+Healthy + redirect follow -> exit=0
+[2026-12-25T15:36:16Z] [UP  ] http://127.0.0.1:42601/ok code=200 latency=1.9ms attempts=1 reason=OK
+[2026-12-25T15:36:16Z] [UP  ] http://127.0.0.1:42601/redirect code=200 latency=1.3ms attempts=1 reason=OK
+No-follow expecting 302 -> exit=0
+[2026-12-25T15:36:16Z] [UP  ] http://127.0.0.1:42601/redirect code=302 latency=1.8ms attempts=1 reason=Found
+Flaky retry recovery -> exit=0
+[2026-12-25T15:36:17Z] [UP  ] http://127.0.0.1:42601/flaky code=200 latency=0.9ms attempts=2 reason=OK
+Mixed errors/timeout/retries/closed-port (JSON) -> exit=1
+  UP   path=ok code=200 attempts=1 reason=OK
+  DOWN path=notfound code=404 attempts=3 reason=HTTP 404: Not Found
+  DOWN path=server-error code=500 attempts=3 reason=HTTP 500: Internal Server Error
+  DOWN path=slow code=None attempts=3 reason=Request timed out after 0.3s
+  DOWN path=/ code=None attempts=3 reason=Connection error: [Errno 111] Connection refused
+Continuous uptime mode -> exit=0
+[2026-12-25T15:36:18Z] [UP  ] http://127.0.0.1:42601/ok code=200 latency=1.8ms attempts=1 reason=OK
+[2026-12-25T15:36:18Z] [UP  ] http://127.0.0.1:42601/ok code=200 latency=0.9ms attempts=1 reason=OK
+
+--- Uptime Summary ---
+http://127.0.0.1:42601/ok: 2/2 UP (100.00% uptime)
+No URL arg -> exit=2 stderr=Error: Provide at least one URL to check.
+Invalid scheme -> exit=2 stderr=Error: URL must start with http:// or https:// (got 'ftp://example.com')
+Invalid expected-status -> exit=2 stderr=Error: Status code out of bounds (100-599): '999'
+
+--- Log file check (live Wisecow run) ---
+[2026-12-25T15:36:16Z] [UP  ] http://127.0.0.1:14499/ code=200 latency=100.7ms attempts=1 reason=OK
+
+## Test 4: app_health_checker.py HTTPS verification (local self-signed cert)
+TLS strict untrusted -> exit=1 [2026-12-25T15:36:31Z] [DOWN] https://127.0.0.1:42071/ code=N/A latency=3.7ms attempts=1 reason=Connection error: [SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: self-signed certificate (_ssl.c:1081)
+TLS trusted SSL_CERT_FILE -> exit=0 [2026-12-25T15:36:31Z] [UP  ] https://127.0.0.1:42071/ code=200 latency=3.5ms attempts=1 reason=OK
+TLS insecure (-k) -> exit=0 [2026-12-25T15:36:32Z] [UP  ] https://127.0.0.1:42071/ code=200 latency=3.4ms attempts=1 reason=OK

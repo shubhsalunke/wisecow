@@ -1,0 +1,84 @@
+# Live K3s, Traefik, cert-manager & Flux CD GitOps Verification
+# Private EC2 hostname/IP redacted
+
+## Flux CD Sources & Kustomizations
+NAME                                             URL                                           AGE   READY   STATUS
+gitrepository.source.toolkit.fluxcd.io/wisecow   https://github.com/shubhsalunke/wisecow.git   41m   True    stored artifact for revision 'deploy@sha1:6bbec5dbdd75adb5c1158a274b13c1fd217ad9c4'
+
+NAME                                                AGE   READY   STATUS
+kustomization.kustomize.toolkit.fluxcd.io/wisecow   41m   True    Applied revision: deploy@sha1:6bbec5dbdd75adb5c1158a274b13c1fd217ad9c4
+
+## Wisecow Deployment, Pods, Service & EndpointSlice
+NAME                      READY   UP-TO-DATE   AVAILABLE   AGE   CONTAINERS   IMAGES                                     SELECTOR
+deployment.apps/wisecow   2/2     2            2           55m   wisecow      ghcr.io/shubhsalunke/wisecow:sha-c2784c2   app.kubernetes.io/name=wisecow
+
+NAME                           READY   STATUS    RESTARTS   AGE   IP           NODE               NOMINATED NODE   READINESS GATES
+pod/wisecow-7bc6bb95c9-rc2nd   1/1     Running   0          37m   10.42.0.27   <ec2-host>   <none>           <none>
+pod/wisecow-7bc6bb95c9-rlckz   1/1     Running   0          38m   10.42.0.26   <ec2-host>   <none>           <none>
+
+NAME              TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)   AGE   SELECTOR
+service/wisecow   ClusterIP   10.43.207.105   <none>        80/TCP    55m   app.kubernetes.io/name=wisecow
+
+NAME                                           ADDRESSTYPE   PORTS   ENDPOINTS               AGE
+endpointslice.discovery.k8s.io/wisecow-pfcw9   IPv4          4499    10.42.0.26,10.42.0.27   55m
+
+## cert-manager Components & TLS Certificate
+NAME                                       READY   STATUS    RESTARTS   AGE
+cert-manager-798996689-8f59q               1/1     Running   0          47m
+cert-manager-cainjector-7d97b8d879-rdr8g   1/1     Running   0          47m
+cert-manager-webhook-7d46b4ff76-gxvct      1/1     Running   0          47m
+NAME                                                      READY   AGE
+clusterissuer.cert-manager.io/selfsigned-cluster-issuer   True    46m
+
+NAME                                      READY   SECRET        AGE
+certificate.cert-manager.io/wisecow-tls   True    wisecow-tls   46m
+
+NAME                                CLASS     HOSTS           ADDRESS         PORTS     AGE
+ingress.networking.k8s.io/wisecow   traefik   wisecow.local   <ec2-private-ip>   80, 443   46m
+
+NAME                                   AGE
+middleware.traefik.io/redirect-https   46m
+
+## Live TLS Certificate Details (SNI: wisecow.local)
+subject=CN=wisecow.local
+issuer=CN=wisecow.local
+notBefore=Dec 25 14:50:07 2026 GMT
+notAfter=Mar 25 14:50:07 2027 GMT
+X509v3 Subject Alternative Name: 
+    DNS:wisecow.local
+New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256
+Protocol: TLSv1.3
+Verify return code: 18 (self-signed certificate)
+    Protocol  : TLSv1.3
+    Cipher    : TLS_AES_128_GCM_SHA256
+
+## HTTP -> HTTPS Redirect & HTTPS Response
+HTTP/1.1 301 Moved Permanently
+Location: https://wisecow.local/
+Date: Fri, 25 Dec 2026 15:36:19 GMT
+Content-Length: 17
+
+Moved Permanently
+HTTP/2 200 
+date: Fri, 25 Dec 2026 15:36:19 GMT
+
+
+<pre> _________________________________________
+/ Of course you have a purpose -- to find \
+\ a purpose.                              /
+ -----------------------------------------
+        \   ^__^
+         \  (oo)\_______
+            (__)\       )\/\
+                ||----w |
+                ||     ||</pre>
+
+## GitOps deploy Branch Contents
+6bbec5d chore(gitops): deploy ghcr.io/shubhsalunke/wisecow:sha-c2784c2 [skip ci]
+k8s/deployment.yaml
+k8s/ingress.yaml
+k8s/kustomization.yaml
+k8s/namespace.yaml
+k8s/service.yaml
+k8s/tls-cert-manager.yaml
+37:          image: ghcr.io/shubhsalunke/wisecow:sha-c2784c2

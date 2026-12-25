@@ -177,6 +177,10 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
 │   └── workflows/
 │       └── ci-cd.yml              # Lint, validate, Docker build/push (GHCR), & K8s CD
 ├── Dockerfile                     # Non-root Ubuntu 24.04 image for Wisecow
+├── evidence/
+│   ├── 01-system-health-monitor.txt   # Sanitized live test output (PS-2 Objective 1)
+│   ├── 02-app-health-checker.txt      # Sanitized live test output (PS-2 Objective 4)
+│   └── 03-kubernetes-gitops-tls.txt   # Live K3s, Flux CD, Traefik & TLS verification
 ├── flux/
 │   ├── gitrepository.yaml         # Flux GitRepository tracking orphan `deploy` branch
 │   └── kustomization.yaml         # Flux Kustomization reconciling ./k8s (prune + wait)
@@ -508,4 +512,9 @@ python3 scripts/app_health_checker.py --interval 2 --count 3 --retries 1 \
 > [!NOTE]
 > **Repository visibility:** The assessment prompt lists both *"A private GitHub repository"* under *Expected Artifacts* (and the original upstream README asks to grant access to `nyrahul`) and *"The GitHub repository should be set to public"* under *Access Control*. Double-check which visibility your submission form expects before sharing the repository URL.
 
-- **Verified in CI & live K3s cluster:** GitHub Actions built and published `ghcr.io/shubhsalunke/wisecow:sha-6fe5aaf` (`Dockerfile` linted with Hadolint, scripts checked with `shellcheck` & `py_compile`, K8s YAML validated). On K3s (`v1.37.4+k3s1`), `cert-manager` (`v1.22.0`) issued `wisecow-tls` (`CN=wisecow.local`, TLSv1.3), Traefik (`3.8.1`) serves `301` HTTP → HTTPS redirects and `HTTP/2 200` Wisecow responses, and `app_health_checker.py` reports `UP` (`code=200`).
+- **Verified CI & GitOps CD (Live K3s):** GitHub Actions (`validate`, `build-and-push`, `update-gitops`) built and pushed `ghcr.io/shubhsalunke/wisecow:sha-c2784c2` and updated the orphan `deploy` branch (`6bbec5d` with `[skip ci]`, `k8s/` only). **Flux CD `v2.10.2`** automatically reconciled `deploy@sha1:6bbec5dbdd75adb5c1158a274b13c1fd217ad9c4` (`READY=True`, zero manual `kubectl set image`). **`cert-manager` `v1.22.0`** issued `wisecow-tls` (`CN=wisecow.local`, TLSv1.3), and **Traefik `3.8.1`** serves `301` HTTP → HTTPS redirects and `HTTP/2 200` responses.
+- **GitHub Actions runtime upgrades:** All workflow actions updated to Node 24 / Docker-supported releases (`actions/checkout@v7`, `hadolint/hadolint-action@v3.5.0`, `docker/setup-buildx-action@v4`, `docker/login-action@v4`, `docker/metadata-action@v6`, `docker/build-push-action@v7`) to resolve Node.js 20 deprecation warnings.
+- **Sanitized Verification Evidence:**
+  - [`evidence/01-system-health-monitor.txt`](evidence/01-system-health-monitor.txt) — Healthy (`exit 0`), all 4 alert thresholds (`exit 1`, top 5 processes), custom `--disk-path` & console-only mode, invalid args (`exit 2`), and log file verification.
+  - [`evidence/02-app-health-checker.txt`](evidence/02-app-health-checker.txt) — Live Wisecow (`UP`, HTTP `200`), strict CA-trusted HTTPS vs untrusted self-signed cert, `302` redirect follow/no-follow, flaky retry recovery, `404`/`500`/timeout/connection-refused JSON report (`exit 1`), continuous uptime % (`exit 0`), invalid args (`exit 2`), and `SSL_CERT_FILE` / `-k` HTTPS checks.
+  - [`evidence/03-kubernetes-gitops-tls.txt`](evidence/03-kubernetes-gitops-tls.txt) — Flux `GitRepository` & `Kustomization` status, `deployment`/`pods`/`svc`/`endpointslices`, `cert-manager` pods, TLSv1.3 cert details, `301` redirect, `HTTP/2 200` response, and `origin/deploy` contents.
