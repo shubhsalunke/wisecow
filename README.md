@@ -106,15 +106,15 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
                               │     Client / Browser      │
                               └─────────────┬─────────────┘
                                             │
-                       HTTP :80 (308 ──►)   │   HTTPS :443 (TLS)
+                       HTTP :80 (301 ──►)   │   HTTPS :443 (TLSv1.3)
                                             ▼
   ┌──────────────────────────────────────────────────────────────────────┐
-  │  Kubernetes Cluster  (namespace: wisecow)                            │
+  │  Kubernetes Cluster  (K3s, namespace: wisecow)                       │
   │                                                                      │
   │  ┌────────────────────────────────────┐   ┌───────────────────────┐  │
-  │  │  NGINX Ingress: wisecow            │◄──┤  Secret: wisecow-tls  │  │
+  │  │  Traefik Ingress: wisecow          │◄──┤  Secret: wisecow-tls  │  │
   │  │  Host: wisecow.local               │   └───────────▲───────────┘  │
-  │  │  force-ssl-redirect: "true"        │               │              │
+  │  │  Middleware: redirect-https (301)  │               │              │
   │  └─────────────────┬──────────────────┘   ┌───────────┴───────────┐  │
   │                    │ HTTP :80             │     cert-manager      │  │
   │                    ▼                      │ ClusterIssuer + Cert  │  │
@@ -139,8 +139,8 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
 
 | Layer | Component | Protocol / Port | Role |
 | :--- | :--- | :--- | :--- |
-| **Edge / TLS** | `NGINX Ingress` | `HTTP :80` → `HTTPS :443` | Terminates TLS using `wisecow-tls` and forces HTTPS redirects |
-| **Certificates** | `cert-manager` | Cluster API | Issues & auto-renews `wisecow-tls` (90-day duration, 15-day renew window) |
+| **Edge / TLS** | `Traefik Ingress` | `HTTP :80` → `HTTPS :443` | Terminates TLSv1.3 using `wisecow-tls` and redirects HTTP via `Middleware/redirect-https` (`301`) |
+| **Certificates** | `cert-manager` (`v1.22.0`) | Cluster API | Issues & auto-renews `wisecow-tls` (90-day duration, 15-day renew window) |
 | **Discovery** | `Service: wisecow` | `TCP :80 → :4499` | Stable internal `ClusterIP` endpoint load-balancing across pods |
 | **Compute** | `Deployment: wisecow` | `TCP :4499` | Runs `2` hardened non-root replicas with rolling zero-downtime updates |
 | **Observability** | `scripts/*` | HTTP / `/proc` | External endpoint uptime checks (Python) & host resource alerts (Bash) |
@@ -152,11 +152,11 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
 | Area | Design Choice | Benefit |
 | :--- | :--- | :--- |
 | **Container Runtime** | Non-root user `wisecow` (`UID/GID 10001`), owned `/app` | Least privilege while keeping `wisecow.sh`'s `mkfifo response` writable |
-| **Runtime Dependencies** | `fortune-mod`, `cowsay`, `netcat-openbsd`, `PATH=/usr/games:...` | Prevents classic `nc -lN` and `/usr/games` lookup failures |
+| **Runtime Dependencies** | `fortune-mod`, `fortunes-min`, `cowsay`, `netcat-openbsd`, `PATH=/usr/games:...` | Prevents `No fortunes found` (causes `cowsay` stdin hang), `nc -lN`, and `/usr/games` lookup failures |
 | **Pod Hardening** | `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `drop: [ALL]`, `seccompProfile: RuntimeDefault` | Hardened container security posture |
 | **High Availability** | `2` replicas, `RollingUpdate` (`maxUnavailable: 0`), CPU/memory requests & limits | Zero-downtime deployments and predictable scheduling |
 | **Health Probes** | `tcpSocket` readiness & liveness probes on port `4499` | Avoids false rejections from `wisecow.sh`'s minimal `HTTP/1.1 200` status line |
-| **TLS Automation** | NGINX Ingress forced SSL redirect + `cert-manager` | Automated certificate lifecycle; manual `openssl` & Let's Encrypt options included |
+| **TLS Automation** | Traefik Ingress + `redirect-https` Middleware + `cert-manager` | Automated certificate lifecycle on K3s's built-in Traefik controller; manual `openssl` & Let's Encrypt options included |
 | **CI/CD Security** | Job-scoped `permissions`, concurrency guard, lowercase GHCR ref, temp kubeconfig cleanup | Prevents racing deploys, privilege over-granting, and credential leaks |
 | **Portable Ops Scripts** | Pure Bash + Python 3 standard library only | Zero third-party package installation required |
 
@@ -175,7 +175,7 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
 │   ├── namespace.yaml             # wisecow namespace
 │   ├── deployment.yaml            # 2-replica Deployment (securityContext, resources, probes)
 │   ├── service.yaml               # ClusterIP Service (port 80 -> 4499)
-│   ├── ingress.yaml               # NGINX Ingress (TLS + forced HTTPS redirect)
+│   ├── ingress.yaml               # Traefik Middleware (301 HTTPS redirect) & Ingress (TLS)
 │   ├── tls-cert-manager.yaml      # cert-manager self-signed ClusterIssuer & Certificate
 │   └── kustomization.yaml         # Applies all manifests together via `kubectl apply -k k8s/`
 ├── scripts/
@@ -207,7 +207,7 @@ docker run --rm -p 4499:4499 wisecow:local
 
 ### 2. Dockerization
 
-The [`Dockerfile`](Dockerfile) builds on `ubuntu:24.04`, installs `fortune-mod`, `cowsay`, and `netcat-openbsd`, adds `/usr/games` to `PATH`, creates non-root user `wisecow` (`10001:10001`), ensures `/app` is owned by `wisecow` for the FIFO pipe (`response`), and exposes port `4499`.
+The [`Dockerfile`](Dockerfile) builds on `ubuntu:24.04`, installs `fortune-mod`, `fortunes-min`, `cowsay`, and `netcat-openbsd`, adds `/usr/games` to `PATH`, creates non-root user `wisecow` (`10001:10001`), ensures `/app` is owned by `wisecow` for the FIFO pipe (`response`), and exposes port `4499`.
 
 ```bash
 docker build -t wisecow:local .
@@ -221,27 +221,34 @@ docker stop wisecow
 > [!IMPORTANT]
 > Before applying [`k8s/deployment.yaml`](k8s/deployment.yaml) manually, make sure the `ghcr.io/shubhsalunke/wisecow:latest` package has been pushed by GitHub Actions (and is accessible to your cluster). When deploying through GitHub Actions, the pipeline substitutes the exact `sha-<7chars>` tag automatically.
 
-#### Default: Automated TLS with `cert-manager` + NGINX Ingress
+#### Default: Automated TLS with `cert-manager` + K3s Traefik Ingress
+
+K3s ships with **Traefik** (`traefik.io/ingress-controller`) as its default `IngressClass`, listening on ports `80` (`web`) and `443` (`websecure`). [`k8s/ingress.yaml`](k8s/ingress.yaml) configures a Traefik `Middleware` (`redirect-https`) for permanent HTTP → HTTPS redirects (`301`) and terminates TLS using the `wisecow-tls` secret issued by `cert-manager`.
 
 ```bash
-# 1. Install cert-manager (skip if already present)
-kubectl apply -f https://github.com/cert-manager/cert-manager/releases/latest/download/cert-manager.yaml
-kubectl rollout status deployment/cert-manager -n cert-manager --timeout=120s
+# 1. Install cert-manager v1.22.0 (skip if already present)
+kubectl apply -f https://github.com/cert-manager/cert-manager/releases/download/v1.22.0/cert-manager.yaml
+kubectl rollout status deployment/cert-manager -n cert-manager --timeout=180s
+kubectl rollout status deployment/cert-manager-cainjector -n cert-manager --timeout=180s
+kubectl rollout status deployment/cert-manager-webhook -n cert-manager --timeout=180s
 
 # 2. Deploy the complete Wisecow stack
 kubectl apply -k k8s/
 kubectl rollout status deployment/wisecow -n wisecow --timeout=120s
 
-# 3. Verify pods, service, ingress, and TLS certificate
-kubectl get pods,svc,ingress,certificate -n wisecow
+# 3. Verify pods, service, ingress, middleware, and TLS certificate
+kubectl get pods,svc,ingress,middleware,certificate -n wisecow
 ```
 
-Add `<INGRESS_IP> wisecow.local` to `/etc/hosts` and verify HTTPS:
+Verify HTTP → HTTPS redirection and TLSv1.3 response (without editing `/etc/hosts`, or add `<INGRESS_IP> wisecow.local` to `/etc/hosts`):
 
 ```bash
-curl -I http://wisecow.local     # Expect HTTP -> HTTPS redirect (308)
-curl -k https://wisecow.local    # Expect 200 with cowsay wisdom (-k for self-signed cert)
+curl -i --resolve wisecow.local:80:127.0.0.1 http://wisecow.local/      # Expect HTTP/1.1 301 -> https://wisecow.local/
+curl -k -i --resolve wisecow.local:443:127.0.0.1 https://wisecow.local/  # Expect HTTP/2 200 with cowsay wisdom
 ```
+
+> [!NOTE]
+> **Self-signed certificate limitations:** Because no public domain is attached to this demo cluster, `k8s/tls-cert-manager.yaml` uses a `selfSigned` `ClusterIssuer` for `wisecow.local`. Traffic is encrypted end-to-end with **TLSv1.3** (`TLS_AES_128_GCM_SHA256`), but browsers and strict HTTP clients reject the certificate as untrusted (`curl` exit code `60` / OpenSSL verify code `18`) unless `-k` is passed or the cert is explicitly trusted. For production, attach a real DNS domain and switch to Let's Encrypt (Option C below).
 
 > [!TIP]
 > To test the Service directly without Ingress, run `kubectl port-forward svc/wisecow 4499:80 -n wisecow` and visit `http://127.0.0.1:4499`.
@@ -289,7 +296,7 @@ spec:
     solvers:
       - http01:
           ingress:
-            class: nginx
+            ingressClassName: traefik
 ```
 
 Then replace `wisecow.local` with your domain and `selfsigned-cluster-issuer` with `letsencrypt-prod` in `k8s/ingress.yaml` and `k8s/tls-cert-manager.yaml`.
@@ -436,6 +443,7 @@ python3 scripts/app_health_checker.py --interval 2 --count 3 --retries 1 \
 | :--- | :--- | :--- |
 | `mkfifo: cannot create fifo 'response': Permission denied` | Non-root user lacks write permission in `/app` | Keep `chown wisecow:wisecow /app` in [`Dockerfile`](Dockerfile) |
 | `Install prerequisites.` on container startup | `cowsay`/`fortune` missing from `PATH` (`/usr/games`) | Keep `ENV PATH="/usr/games:${PATH}"` in [`Dockerfile`](Dockerfile) |
+| `No fortunes found` / HTTP request hangs | `fortune-mod` installed with `--no-install-recommends` without `fortunes-min` (`cowsay` blocks on `stdin`) | Explicitly install `fortunes-min` in [`Dockerfile`](Dockerfile) |
 | `nc: invalid option -- 'N'` | `netcat-traditional` installed instead of OpenBSD netcat | Install `netcat-openbsd` (configured in [`Dockerfile`](Dockerfile)) |
 | `ImagePullBackOff` on manual deploy | Image not yet pushed or GHCR package is private | Run the CI/CD workflow first and ensure the package is public or configured with an `imagePullSecret` |
 | `no matches for kind "ClusterIssuer"` | `cert-manager` CRDs missing in the cluster | Install `cert-manager` first (Default option) or use Option B (`openssl`) |
@@ -450,5 +458,4 @@ python3 scripts/app_health_checker.py --interval 2 --count 3 --retries 1 \
 > [!NOTE]
 > **Repository visibility:** The assessment prompt lists both *"A private GitHub repository"* under *Expected Artifacts* (and the original upstream README asks to grant access to `nyrahul`) and *"The GitHub repository should be set to public"* under *Access Control*. Double-check which visibility your submission form expects before sharing the repository URL.
 
-- **Verification performed locally:** Shell syntax checks (`bash -n`), Python bytecode compile (`py_compile`), YAML validation & cross-reference verification across all `k8s/` manifests and `ci-cd.yml`, live tests of `system_health_monitor.sh` (healthy, alert, and invalid-arg paths), and live HTTP tests of `app_health_checker.py` (including `200`, `302`, `404`, `500`, timeout, closed port, JSON output, continuous uptime, and mocked `wisecow.sh` after a simulated kubelet `tcpSocket` probe).
-- **Verified in CI / target cluster:** Docker image build, `hadolint`, `shellcheck`, and Kubernetes rollout run via GitHub Actions once pushed to your GitHub repository.
+- **Verified in CI & live K3s cluster:** GitHub Actions built and published `ghcr.io/shubhsalunke/wisecow:sha-6fe5aaf` (`Dockerfile` linted with Hadolint, scripts checked with `shellcheck` & `py_compile`, K8s YAML validated). On K3s (`v1.37.4+k3s1`), `cert-manager` (`v1.22.0`) issued `wisecow-tls` (`CN=wisecow.local`, TLSv1.3), Traefik (`3.8.1`) serves `301` HTTP → HTTPS redirects and `HTTP/2 200` Wisecow responses, and `app_health_checker.py` reports `UP` (`code=200`).
