@@ -1,0 +1,16 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: wisecow
+  namespace: flux-system
+spec:
+  interval: 2m
+  retryInterval: 30s
+  timeout: 3m
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: wisecow
+  path: ./k8s
+  targetNamespace: wisecow

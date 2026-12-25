@@ -57,7 +57,7 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
 | **PS-1: Kubernetes** | Deployment & Service manifests | [`k8s/namespace.yaml`](k8s/namespace.yaml), [`k8s/deployment.yaml`](k8s/deployment.yaml), [`k8s/service.yaml`](k8s/service.yaml), [`k8s/kustomization.yaml`](k8s/kustomization.yaml) | ✅ |
 | **PS-1: TLS** *(Challenge Goal)* | Secure TLS communication | [`k8s/ingress.yaml`](k8s/ingress.yaml), [`k8s/tls-cert-manager.yaml`](k8s/tls-cert-manager.yaml) | ✅ |
 | **PS-1: CI/CD** | Automated build & push on commit | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) (`validate`, `build-and-push`) | ✅ |
-| **PS-1: CD** *(Challenge Goal)* | Automated deploy to Kubernetes | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) (`deploy` job via `KUBECONFIG_B64`) | ✅ |
+| **PS-1: CD** *(Challenge Goal)* | Automated deploy to Kubernetes | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) (`update-gitops`), [`flux/gitrepository.yaml`](flux/gitrepository.yaml), [`flux/kustomization.yaml`](flux/kustomization.yaml) | ✅ |
 | **PS-2: Objective 1** | System Health Monitoring Script | [`scripts/system_health_monitor.sh`](scripts/system_health_monitor.sh) *(Bash)* | ✅ |
 | **PS-2: Objective 4** | Application Health Checker | [`scripts/app_health_checker.py`](scripts/app_health_checker.py) *(Python 3)* | ✅ |
 
@@ -84,18 +84,23 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
   │  Job 2: build-and-push  (permissions: contents: read, packages)  │
   │   • Docker Buildx + GHA layer cache                              │
   │   • PR: build only (push: false)                                 │
-  │   • Push / manual: push to ghcr.io/<owner>/<repo>                │
-  │     Tags: sha-<7chars>  |  branch  |  latest                     │
+  │   • Push to main: push to ghcr.io/<owner>/<repo>                 │
+  │     Tags: sha-<7chars>  |  latest                                │
   └──────────┬───────────────────────────────────────────────────────┘
              │
-             ├─── KUBECONFIG_B64 NOT set ──► Skip cleanly (::notice::)
-             │
-             ▼    KUBECONFIG_B64 IS set (push to main / manual)
+             ▼    (trusted push to refs/heads/main ONLY)
   ┌──────────────────────────────────────────────────────────────────┐
-  │  Job 3: deploy  (environment: production)                        │
-  │   • Decode kubeconfig to temp file (chmod 600, deleted always)   │
-  │   • Inject exact sha-<7chars> image into k8s/deployment.yaml     │
-  │   • kubectl apply -k k8s/  &&  kubectl rollout status (120s)     │
+  │  Job 3: update-gitops  (permissions: contents: write)            │
+  │   • Updates k8s/deployment.yaml with exact sha-<7chars> tag      │
+  │   • Commits to orphan `deploy` branch with [skip ci]             │
+  │   • No KUBECONFIG, no exposed K8s API, no self-hosted runner     │
+  └──────────┬───────────────────────────────────────────────────────┘
+             │
+             ▼    (read-only HTTPS pull every 1m)
+  ┌──────────────────────────────────────────────────────────────────┐
+  │  Flux CD v2.10.2 on K3s  (namespace: flux-system)                │
+  │   • GitRepository/wisecow watches branch: deploy                 │
+  │   • Kustomization/wisecow reconciles ./k8s (prune + wait)        │
   └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -143,6 +148,7 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
 | **Certificates** | `cert-manager` (`v1.22.0`) | Cluster API | Issues & auto-renews `wisecow-tls` (90-day duration, 15-day renew window) |
 | **Discovery** | `Service: wisecow` | `TCP :80 → :4499` | Stable internal `ClusterIP` endpoint load-balancing across pods |
 | **Compute** | `Deployment: wisecow` | `TCP :4499` | Runs `2` hardened non-root replicas with rolling zero-downtime updates |
+| **Continuous Deploy** | `Flux CD` (`v2.10.2`) | Outbound HTTPS (read-only) | Pulls orphan `deploy` branch every `1m` and reconciles `./k8s` (`prune: true`, `wait: true`) |
 | **Observability** | `scripts/*` | HTTP / `/proc` | External endpoint uptime checks (Python) & host resource alerts (Bash) |
 
 ---
@@ -157,7 +163,7 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
 | **High Availability** | `2` replicas, `RollingUpdate` (`maxUnavailable: 0`), CPU/memory requests & limits | Zero-downtime deployments and predictable scheduling |
 | **Health Probes** | `tcpSocket` readiness & liveness probes on port `4499` | Avoids false rejections from `wisecow.sh`'s minimal `HTTP/1.1 200` status line |
 | **TLS Automation** | Traefik Ingress + `redirect-https` Middleware + `cert-manager` | Automated certificate lifecycle on K3s's built-in Traefik controller; manual `openssl` & Let's Encrypt options included |
-| **CI/CD Security** | Job-scoped `permissions`, concurrency guard, lowercase GHCR ref, temp kubeconfig cleanup | Prevents racing deploys, privilege over-granting, and credential leaks |
+| **CI/CD & GitOps Security** | Pull-based Flux CD, job-scoped `permissions`, orphan `deploy` branch, `[skip ci]`, `persist-credentials: false` | Zero exposed K8s API, zero `KUBECONFIG` secrets, zero self-hosted runners, no recursive workflow runs |
 | **Portable Ops Scripts** | Pure Bash + Python 3 standard library only | Zero third-party package installation required |
 
 ---
@@ -171,6 +177,9 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
 │   └── workflows/
 │       └── ci-cd.yml              # Lint, validate, Docker build/push (GHCR), & K8s CD
 ├── Dockerfile                     # Non-root Ubuntu 24.04 image for Wisecow
+├── flux/
+│   ├── gitrepository.yaml         # Flux GitRepository tracking orphan `deploy` branch
+│   └── kustomization.yaml         # Flux Kustomization reconciling ./k8s (prune + wait)
 ├── k8s/
 │   ├── namespace.yaml             # wisecow namespace
 │   ├── deployment.yaml            # 2-replica Deployment (securityContext, resources, probes)
@@ -303,22 +312,63 @@ Then replace `wisecow.local` with your domain and `selfsigned-cluster-issuer` wi
 
 </details>
 
-### 4. GitHub Actions CI/CD Pipeline
+### 4. GitHub Actions CI & Flux CD GitOps Continuous Deployment
 
-Workflow: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml)
+Workflow: [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) · GitOps manifests: [`flux/`](flux/)
 
-| Job | Runs On | Actions Performed |
-| :--- | :--- | :--- |
-| **`validate`** | Push, PR, manual | Lints `Dockerfile` (Hadolint), validates shell scripts (`bash -n`, `shellcheck`), compiles/checks `app_health_checker.py`, parses all `k8s/*.yaml` files |
-| **`build-and-push`** | Push, PR *(build-only)*, manual | Computes lowercase `ghcr.io/<owner>/<repo>` tag, builds with Docker Buildx + GHA layer cache, pushes `sha-<7chars>`, branch, and `latest` on non-PR events |
-| **`deploy`** | Push to `main`, manual | When `KUBECONFIG_B64` is configured, injects the new `sha-<7chars>` image tag, runs `kubectl apply -k k8s/`, waits for rollout, and cleans up the temp kubeconfig (`if: always()`); otherwise skips cleanly with a `::notice::` |
+| Job | Runs On | Permissions | Actions Performed |
+| :--- | :--- | :--- | :--- |
+| **`validate`** | Push, PR, manual | `contents: read` | Lints `Dockerfile` (Hadolint), validates shell scripts (`bash -n`, `shellcheck`), compiles/checks `app_health_checker.py`, parses all `k8s/*.yaml` & `flux/*.yaml` |
+| **`build-and-push`** | Push, PR *(build-only)*, manual | `contents: read`, `packages: write` | Computes lowercase `ghcr.io/<owner>/<repo>` tag, builds with Docker Buildx + GHA cache, pushes immutable `sha-<7chars>` & `latest` tags on `main` |
+| **`update-gitops`** | **Push to `main` only** | `contents: write` | Injects exact `sha-<7chars>` tag into `k8s/deployment.yaml`, commits only `k8s/` to the orphan `deploy` branch with `[skip ci]` |
+
+#### Flux CD Setup (Pull-Based CD on K3s)
+
+```bash
+# 1. Install Flux CD v2.10.2
+kubectl apply -f https://github.com/fluxcd/flux2/releases/download/v2.10.2/install.yaml
+for dep in source-controller kustomize-controller helm-controller notification-controller; do
+  kubectl rollout status "deployment/${dep}" -n flux-system --timeout=180s
+done
+
+# 2. Register the Wisecow GitOps source & kustomization
+kubectl apply -f flux/gitrepository.yaml -f flux/kustomization.yaml
+
+# 3. Inspect reconciliation status
+kubectl get gitrepositories,kustomizations -n flux-system
+```
+
+#### Security Considerations (GitOps vs Push-Based CD)
+
+- **No exposed Kubernetes API & no `KUBECONFIG` secret:** Flux runs *inside* K3s and pulls manifests outbound over HTTPS — no inbound firewall rule, no cluster-admin token stored in GitHub Secrets.
+- **No self-hosted runner on a public repository:** Avoids arbitrary code execution from untrusted PRs.
+- **No recursive workflow loops:** `ci-cd.yml` triggers only on `main`; `update-gitops` pushes only `k8s/` (no `.github/`) to the orphan `deploy` branch with `[skip ci]`.
+- **Trusted branch & least privilege:** `update-gitops` runs strictly on `push` to `refs/heads/main`, uses `persist-credentials: false` on checkout, passes the ephemeral `GITHUB_TOKEN` via `http.extraheader` (never stored in `.git/config`), and cleans up temp directories on exit.
+- **Immutable image tags:** Every deployment pins `ghcr.io/shubhsalunke/wisecow:sha-<7chars>`, giving exact auditability and deterministic rollbacks.
+
+#### Rollback Procedure
+
+```bash
+# Option A (Preferred GitOps rollback): revert the bad commit on the `deploy` branch
+git fetch origin deploy
+git checkout deploy
+git log -n 5 --oneline
+git revert <BAD_COMMIT_SHA> --no-edit
+git commit --amend -m "revert(gitops): roll back Wisecow deployment [skip ci]"
+git push origin deploy
+# Flux detects the new commit within 1m and automatically rolls back K3s!
+
+# Option B (Emergency immediate rollback in cluster — then revert `deploy` to prevent drift)
+kubectl rollout undo deployment/wisecow -n wisecow
+kubectl rollout status deployment/wisecow -n wisecow
+```
 
 #### Secrets & Permissions
 
 | Name | Required | Purpose |
 | :--- | :---: | :--- |
-| `GITHUB_TOKEN` | Built-in | Pushes images to `ghcr.io` (`packages: write` scoped strictly to `build-and-push`). Enable **Read and write permissions** in **Settings → Actions → General → Workflow permissions** |
-| `KUBECONFIG_B64` | Optional *(CD)* | Base64-encoded kubeconfig for automated cluster deployment: `base64 -w0 ~/.kube/config` |
+| `GITHUB_TOKEN` | Built-in | Pushes images to `ghcr.io` (`packages: write` in `build-and-push`) and updates the `deploy` branch (`contents: write` in `update-gitops`). Enable **Read and write permissions** in **Settings → Actions → General → Workflow permissions** |
+| Cluster deploy keys | **Not needed** | Because the repository is public, Flux pulls `deploy` over read-only HTTPS with zero stored credentials |
 
 ---
 

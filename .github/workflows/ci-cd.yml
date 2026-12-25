@@ -9,6 +9,7 @@ on:
       - main
   workflow_dispatch:
 
+# Least-privilege default; jobs declare only the extra scopes they need.
 permissions:
   contents: read
 
@@ -45,13 +46,15 @@ jobs:
           python3 -m py_compile scripts/app_health_checker.py
           python3 scripts/app_health_checker.py --help >/dev/null
 
-      - name: Validate Kubernetes YAML syntax
+      - name: Validate Kubernetes & Flux YAML syntax
         run: |
           python3 -c "import yaml" 2>/dev/null || python3 -m pip install --quiet pyyaml
           python3 -c "
-          import glob, sys, yaml
-          for path in sorted(glob.glob('k8s/*.yaml')):
-              with open(path) as f:
+          import glob, yaml
+          paths = sorted(glob.glob('k8s/*.yaml') + glob.glob('flux/*.yaml'))
+          assert paths, 'No YAML manifests found'
+          for path in paths:
+              with open(path, encoding='utf-8') as f:
                   docs = list(yaml.safe_load_all(f))
               assert docs and all(isinstance(d, dict) for d in docs), f'Invalid YAML docs in {path}'
               print(f'OK: {path} ({len(docs)} document(s))')
@@ -84,7 +87,7 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
@@ -98,7 +101,6 @@ jobs:
           images: ${{ steps.image.outputs.name }}
           tags: |
             type=raw,value=${{ steps.image.outputs.tag }}
-            type=ref,event=branch
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push container image
@@ -106,57 +108,89 @@ jobs:
         with:
           context: .
           file: ./Dockerfile
-          push: ${{ github.event_name != 'pull_request' }}
+          push: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  deploy:
-    name: Deploy to Kubernetes
+  update-gitops:
+    name: Update GitOps Deploy Branch
     needs: build-and-push
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    # Trusted main-branch builds only; prevents PRs/forks/other branches from deploying.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
-    environment: production
+      contents: write
+    concurrency:
+      group: wisecow-gitops-deploy
+      cancel-in-progress: false
     steps:
-      - name: Check out repository
+      - name: Check out main branch
         uses: actions/checkout@v4
-
-      - name: Check Kubernetes credentials
-        id: kube-check
-        env:
-          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
-        run: |
-          if [ -z "${KUBECONFIG_B64}" ]; then
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Skipping CD deploy step because KUBECONFIG_B64 secret is not configured."
-          else
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Set up kubectl
-        if: steps.kube-check.outputs.configured == 'true'
-        uses: azure/setup-kubectl@v4
         with:
-          version: latest
+          persist-credentials: false
 
-      - name: Deploy manifests and roll out new image
-        if: steps.kube-check.outputs.configured == 'true'
+      - name: Render updated k8s manifests with immutable SHA image tag
         env:
-          KUBECONFIG_B64: ${{ secrets.KUBECONFIG_B64 }}
           IMAGE_NAME: ${{ needs.build-and-push.outputs.image_name }}
           IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
         run: |
-          KUBECONFIG_FILE="$(mktemp)"
-          trap 'rm -f "${KUBECONFIG_FILE}"' EXIT
-          echo "${KUBECONFIG_B64}" | base64 --decode > "${KUBECONFIG_FILE}"
-          chmod 600 "${KUBECONFIG_FILE}"
-          export KUBECONFIG="${KUBECONFIG_FILE}"
+          rm -rf /tmp/wisecow-k8s
+          cp -r k8s /tmp/wisecow-k8s
+          python3 - <<'PY'
+          import os, re
+          image = f"{os.environ['IMAGE_NAME']}:{os.environ['IMAGE_TAG']}"
+          path = "/tmp/wisecow-k8s/deployment.yaml"
+          with open(path, encoding="utf-8") as f:
+              content = f.read()
+          updated, count = re.subn(
+              r"(^\s*image:\s*)ghcr\.io/[^\s]+",
+              rf"\1{image}",
+              content,
+              flags=re.MULTILINE,
+          )
+          assert count == 1, f"Expected exactly 1 image field replacement, got {count}"
+          with open(path, "w", encoding="utf-8") as f:
+              f.write(updated)
+          print(f"Updated {path} -> {image}")
+          PY
 
-          sed -i "s|image: ghcr.io/shubhsalunke/wisecow:latest|image: ${IMAGE_NAME}:${IMAGE_TAG}|" k8s/deployment.yaml
+      - name: Commit and push manifests to orphan deploy branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_NAME: ${{ needs.build-and-push.outputs.image_name }}
+          IMAGE_TAG: ${{ needs.build-and-push.outputs.image_tag }}
+        run: |
+          set -euo pipefail
+          REPO_URL="https://github.com/${GITHUB_REPOSITORY}.git"
+          AUTH_HEADER="Authorization: basic $(printf 'x-access-token:%s' "${GH_TOKEN}" | base64 -w0)"
+          rm -rf /tmp/deploy-repo
+          trap 'rm -rf /tmp/deploy-repo /tmp/wisecow-k8s' EXIT
 
-          kubectl apply -k k8s/
-          kubectl rollout status deployment/wisecow -n wisecow --timeout=120s
-          kubectl get pods,svc,ingress -n wisecow
+          if git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" \
+              ls-remote --exit-code --heads "${REPO_URL}" deploy >/dev/null 2>&1; then
+            git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" \
+              clone --branch deploy --single-branch "${REPO_URL}" /tmp/deploy-repo
+            cd /tmp/deploy-repo
+            rm -rf k8s
+          else
+            mkdir -p /tmp/deploy-repo
+            cd /tmp/deploy-repo
+            git init -b deploy
+            git remote add origin "${REPO_URL}"
+          fi
+
+          cp -r /tmp/wisecow-k8s k8s
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add k8s
+
+          if git diff --cached --quiet; then
+            echo "No manifest changes to commit to deploy branch."
+            exit 0
+          fi
+
+          git commit -m "chore(gitops): deploy ${IMAGE_NAME}:${IMAGE_TAG} [skip ci]"
+          git -c "http.https://github.com/.extraheader=${AUTH_HEADER}" push origin deploy
