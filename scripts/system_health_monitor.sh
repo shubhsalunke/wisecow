@@ -110,11 +110,11 @@ log_line() {
 
 # Read CPU usage using a 1-second delta from /proc/stat (integer percentage + decimal).
 get_cpu_usage() {
-    local cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1
-    local cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2
-    read -r cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1 < /proc/stat
+    local _cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1
+    local _cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2
+    read -r _cpu1 user1 nice1 sys1 idle1 iowait1 irq1 softirq1 steal1 _rest1 < /proc/stat
     sleep 1
-    read -r cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2 < /proc/stat
+    read -r _cpu2 user2 nice2 sys2 idle2 iowait2 irq2 softirq2 steal2 _rest2 < /proc/stat
 
     local idle_a=$((idle1 + iowait1))
     local idle_b=$((idle2 + iowait2))
