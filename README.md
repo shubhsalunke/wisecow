@@ -53,13 +53,13 @@ Every requirement from the AccuKnox DevOps Trainee Practical Assessment mapped d
 
 | Problem Statement | Requirement | Artifact | Status |
 | :--- | :--- | :--- | :---: |
-| **PS-1: Dockerization** | Dockerfile for Wisecow application | [`Dockerfile`](Dockerfile), [`.dockerignore`](.dockerignore) | ✅ |
-| **PS-1: Kubernetes** | Deployment & Service manifests | [`k8s/namespace.yaml`](k8s/namespace.yaml), [`k8s/deployment.yaml`](k8s/deployment.yaml), [`k8s/service.yaml`](k8s/service.yaml), [`k8s/kustomization.yaml`](k8s/kustomization.yaml) | ✅ |
-| **PS-1: TLS** *(Challenge Goal)* | Secure TLS communication | [`k8s/ingress.yaml`](k8s/ingress.yaml), [`k8s/tls-cert-manager.yaml`](k8s/tls-cert-manager.yaml) | ✅ |
-| **PS-1: CI/CD** | Automated build & push on commit | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) (`validate`, `build-and-push`) | ✅ |
-| **PS-1: CD** *(Challenge Goal)* | Automated deploy to Kubernetes | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) (`update-gitops`), [`flux/gitrepository.yaml`](flux/gitrepository.yaml), [`flux/kustomization.yaml`](flux/kustomization.yaml) | ✅ |
-| **PS-2: Objective 1** | System Health Monitoring Script | [`scripts/system_health_monitor.sh`](scripts/system_health_monitor.sh) *(Bash)* | ✅ |
-| **PS-2: Objective 4** | Application Health Checker | [`scripts/app_health_checker.py`](scripts/app_health_checker.py) *(Python 3)* | ✅ |
+| **PS-1: Dockerization** | Dockerfile for Wisecow application | [`Dockerfile`](Dockerfile), [`.dockerignore`](.dockerignore) | **Verified** |
+| **PS-1: Kubernetes** | Deployment & Service manifests | [`k8s/namespace.yaml`](k8s/namespace.yaml), [`k8s/deployment.yaml`](k8s/deployment.yaml), [`k8s/service.yaml`](k8s/service.yaml), [`k8s/kustomization.yaml`](k8s/kustomization.yaml) | **Verified** |
+| **PS-1: TLS** *(Challenge Goal)* | Secure TLS communication | [`k8s/ingress.yaml`](k8s/ingress.yaml), [`k8s/tls-cert-manager.yaml`](k8s/tls-cert-manager.yaml) | **Verified** |
+| **PS-1: CI/CD** | Automated build & push on commit | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) (`validate`, `build-and-push`) | **Verified** |
+| **PS-1: CD** *(Challenge Goal)* | Automated deploy to Kubernetes | [`.github/workflows/ci-cd.yml`](.github/workflows/ci-cd.yml) (`update-gitops`), [`flux/gitrepository.yaml`](flux/gitrepository.yaml), [`flux/kustomization.yaml`](flux/kustomization.yaml) | **Verified** |
+| **PS-2: Objective 1** | System Health Monitoring Script | [`scripts/system_health_monitor.sh`](scripts/system_health_monitor.sh) *(Bash)* | **Verified** |
+| **PS-2: Objective 4** | Application Health Checker | [`scripts/app_health_checker.py`](scripts/app_health_checker.py) *(Python 3)* | **Verified** |
 
 ---
 
