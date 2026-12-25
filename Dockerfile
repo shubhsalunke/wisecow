@@ -24,7 +24,7 @@ WORKDIR /app
 COPY --chown=wisecow:wisecow wisecow.sh /app/wisecow.sh
 RUN chmod +x /app/wisecow.sh
 
-USER wisecow
+USER 10001:10001
 
 EXPOSE 4499
 
