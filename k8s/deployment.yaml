@@ -34,7 +34,7 @@ spec:
       containers:
         - name: wisecow
           # Updated automatically by GitHub Actions CI/CD on each push to main.
-          image: ghcr.io/shubhsalunke/wisecow:sha-c2784c2
+          image: ghcr.io/shubhsalunke/wisecow:sha-3f3b830
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
